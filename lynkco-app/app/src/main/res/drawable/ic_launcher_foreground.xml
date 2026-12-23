@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Crisp bold geometric L centered within adaptive icon 66dp safe zone -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M41,30 L50.5,30 L50.5,69.5 L69,69.5 L69,78 L41,78 Z" />
+</vector>

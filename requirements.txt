@@ -1,0 +1,3 @@
+# Core dependencies for lynkco_collect.py / lynkco_login.py / lynkco_sign.py
+cryptography>=41.0.0
+requests>=2.31.0

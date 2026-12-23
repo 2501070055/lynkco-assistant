@@ -1,0 +1,62 @@
+# Sensitive sessions, credentials & captured personal data
+.lynkco_session.json
+.lynkco_token
+.lynkco_ql_state.json
+.lynkco_ql_state.json.tmp.*
+collected_data/
+*.har
+*.env
+.env.*
+
+# Large binaries, APKs, IDA databases & reverse-engineering scratch
+*.apk
+*.aab
+*.i64
+*.id0
+*.id1
+*.id2
+*.nam
+*.til
+*.zip
+out/
+release/
+
+# Local private runner checkout & workspace scratch directories
+github-actions-runner/
+PowerShell 7.6.7/
+null/
+.agent-teams/
+.video_agent/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+
+# Android / Gradle / IDE
+lynkco-app/.gradle/
+lynkco-app/.kotlin/
+lynkco-app/build/
+lynkco-app/app/build/
+lynkco-app/local.properties
+lynkco-npatch-module/.gradle/
+lynkco-npatch-module/.kotlin/
+lynkco-npatch-module/build/
+lynkco-npatch-module/app/build/
+lynkco-npatch-module/local.properties
+lynkco-npatch-module/tools/xposed-stub/classes/
+# NPatch module UI debug scratch (screenshots / uiautomator dumps)
+lynkco-npatch-module/*.png
+lynkco-npatch-module/*.xml
+*.jks
+*.keystore
+.idea/
+*.iml
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db

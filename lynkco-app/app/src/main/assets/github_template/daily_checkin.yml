@@ -1,0 +1,94 @@
+name: LynkCo Daily Auto Check-in
+
+on:
+  schedule:
+    # SCHEDULE_START
+    # 北京时间每天 09:17 主执行 (UTC 01:17，错开 UTC 00 点高峰与整 5 分钟刻度)
+    - cron: '17 1 * * *'
+    # 北京时间每天 21:23 幂等补漏 (UTC 13:23，错开 UTC 12 点高峰与整 5 分钟刻度)
+    - cron: '23 13 * * *'
+    # SCHEDULE_END
+  workflow_dispatch:
+    inputs:
+      enable_sign:
+        description: '执行每日安全签到'
+        type: boolean
+        default: true
+      enable_share:
+        description: '执行分享热爱任务'
+        type: boolean
+        default: true
+      enable_comment:
+        description: '执行随机文章自动评论任务（默认关闭，可在 App 定时策略中配置开启）'
+        type: boolean
+        default: false
+      enable_coupons:
+        description: '一键拉取免费优惠券（跳过积分券）'
+        type: boolean
+        default: true
+      enable_partner_clockin:
+        description: '执行领地伙伴打卡（遇极验自动跳过）'
+        type: boolean
+        default: true
+      skip_jitter:
+        description: '跳过随机延迟（手动测试建议勾选）'
+        type: boolean
+        default: true
+
+concurrency:
+  group: lynkco-daily-checkin
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  daily-tasks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run LynkCo automated tasks
+        env:
+          LYNKCO_SESSION: ${{ secrets.LYNKCO_SESSION }}
+          GH_PAT: ${{ secrets.GH_PAT }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LYNKCO_SECRET_NAME: LYNKCO_SESSION
+          ENABLE_SIGN: ${{ (github.event_name == 'workflow_dispatch' && format('{0}', inputs.enable_sign)) || 'true' }}
+          ENABLE_SHARE: ${{ (github.event_name == 'workflow_dispatch' && format('{0}', inputs.enable_share)) || 'true' }}
+          # COMMENT_CONFIG_START
+          ENABLE_COMMENT: ${{ (github.event_name == 'workflow_dispatch' && format('{0}', inputs.enable_comment)) || 'false' }}
+          COMMENT_CONTENT_B64: ''
+          COMMENT_PRIMARY_CRON: '17 1 * * *'
+          COMMENT_ONLY_PRIMARY: 'true'
+          # COMMENT_CONFIG_END
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_EVENT_SCHEDULE: ${{ github.event.schedule }}
+          ENABLE_COUPONS: ${{ (github.event_name == 'workflow_dispatch' && format('{0}', inputs.enable_coupons)) || 'true' }}
+          ENABLE_PARTNER_CLOCKIN: ${{ (github.event_name == 'workflow_dispatch' && format('{0}', inputs.enable_partner_clockin)) || 'true' }}
+          SKIP_JITTER: ${{ (github.event_name == 'workflow_dispatch' && format('{0}', inputs.skip_jitter)) || 'false' }}
+          MAX_JITTER_SECONDS: '180'
+          # 可选推送渠道（按需在仓库 Secrets 中配置即可生效）
+          BARK_URL: ${{ secrets.BARK_URL }}
+          SERVERCHAN_SENDKEY: ${{ secrets.SERVERCHAN_SENDKEY }}
+          PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
+          WECOM_WEBHOOK: ${{ secrets.WECOM_WEBHOOK }}
+          FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+          DINGTALK_WEBHOOK: ${{ secrets.DINGTALK_WEBHOOK }}
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          NTFY_URL: ${{ secrets.NTFY_URL }}
+          NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
+        run: python runner.py

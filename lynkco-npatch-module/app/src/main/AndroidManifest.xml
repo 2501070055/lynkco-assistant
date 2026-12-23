@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <queries>
+        <package android:name="top.nkbe.npatch" />
+    </queries>
+
+    <application
+        android:allowBackup="false"
+        android:icon="@drawable/ic_module"
+        android:label="LynkCo凭证提取"
+        android:supportsRtl="true"
+        android:theme="@style/AppTheme">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="LynkCo凭证提取">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".CaptureActivity"
+            android:exported="false"
+            android:label="请求抓包"
+            android:parentActivityName=".MainActivity" />
+
+        <provider
+            android:name=".CredentialProvider"
+            android:authorities="com.lynkco.npatch.cred.creds"
+            android:exported="true" />
+
+        <meta-data
+            android:name="xposedmodule"
+            android:value="true" />
+        <meta-data
+            android:name="xposeddescription"
+            android:value="提取领克 App 登录凭证（UAA token / refreshToken、GRIC JWT、设备号）并写入 lynkco_session.json" />
+        <meta-data
+            android:name="xposedminversion"
+            android:value="93" />
+        <meta-data
+            android:name="xposedauthor"
+            android:value="lynkco-tools" />
+        <meta-data
+            android:name="xposedversion"
+            android:value="1.1.0" />
+        <meta-data
+            android:name="xposedscope"
+            android:value="com.lynkco.customer" />
+    </application>
+
+</manifest>

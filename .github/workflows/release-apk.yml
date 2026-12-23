@@ -1,0 +1,242 @@
+name: Auto Build & Release APK
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'lynkco-app/app/build.gradle.kts'
+  workflow_dispatch:
+    inputs:
+      force_release:
+        description: '若对应版本 Tag/Release 已存在，是否强制重新构建并覆盖发布'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-apk-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  detect-version:
+    name: Detect version bump
+    runs-on: ubuntu-latest
+    outputs:
+      version_name: ${{ steps.ver.outputs.version_name }}
+      version_code: ${{ steps.ver.outputs.version_code }}
+      tag: ${{ steps.ver.outputs.tag }}
+      should_release: ${{ steps.ver.outputs.should_release }}
+      force_release: ${{ steps.ver.outputs.force_release }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Parse versionName / versionCode and check existing release
+        id: ver
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORCE_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.force_release == true }}
+        run: |
+          set -euo pipefail
+          read -r VERSION_NAME VERSION_CODE < <(python3 - <<'PY'
+          import pathlib, re, sys
+          text = pathlib.Path("lynkco-app/app/build.gradle.kts").read_text(encoding="utf-8")
+          m_name = re.search(r'versionName\s*=\s*"([^"]+)"', text)
+          m_code = re.search(r'versionCode\s*=\s*(\d+)', text)
+          if not m_name or not m_code:
+              sys.exit("ERROR: Could not parse versionName or versionCode from lynkco-app/app/build.gradle.kts")
+          print(m_name.group(1).strip(), m_code.group(1).strip())
+          PY
+          )
+
+          TAG="v${VERSION_NAME}"
+          TAG_EXISTS=false
+          RELEASE_EXISTS=false
+
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            TAG_EXISTS=true
+          fi
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            RELEASE_EXISTS=true
+          fi
+
+          SHOULD_RELEASE=false
+          if [ "${FORCE_RELEASE}" = "true" ]; then
+            SHOULD_RELEASE=true
+          elif [ "${TAG_EXISTS}" = "false" ] || [ "${RELEASE_EXISTS}" = "false" ]; then
+            SHOULD_RELEASE=true
+          fi
+
+          {
+            echo "version_name=${VERSION_NAME}"
+            echo "version_code=${VERSION_CODE}"
+            echo "tag=${TAG}"
+            echo "should_release=${SHOULD_RELEASE}"
+            echo "force_release=${FORCE_RELEASE}"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Version Detection"
+            echo "- \`versionName\`: \`${VERSION_NAME}\` (\`versionCode\`: \`${VERSION_CODE}\`)"
+            echo "- Target tag: \`${TAG}\` (tag exists: \`${TAG_EXISTS}\`, release exists: \`${RELEASE_EXISTS}\`)"
+            echo "- Decision: \`should_release=${SHOULD_RELEASE}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build-and-release:
+    name: Build & Publish ${{ needs.detect-version.outputs.tag }}
+    needs: detect-version
+    if: needs.detect-version.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Accept Android SDK licenses and install platform 37
+        run: |
+          set -euo pipefail
+          SDKMANAGER=$(command -v sdkmanager || find "${ANDROID_HOME}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "${SDKMANAGER}" ]; then
+            echo "ERROR: sdkmanager not found under ANDROID_HOME=${ANDROID_HOME:-unset}"
+            exit 1
+          fi
+          yes | "${SDKMANAGER}" --licenses >/dev/null 2>&1 || true
+          "${SDKMANAGER}" "platforms;android-37.0" "build-tools;37.0.0"
+
+      - name: Set up Python 3.12 and run offline selftests
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Run Python offline selftests
+        run: |
+          set -euo pipefail
+          pip install -r requirements.txt -r lynkco-app/app/src/main/assets/github_template/requirements.txt
+          python lynkco_collect.py --selftest
+          python lynkco-app/app/src/main/assets/github_template/runner.py --selftest
+
+      - name: Configure APK signing from repository secrets (optional)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "${ANDROID_KEYSTORE_BASE64}" ]; then
+            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | tr -d '\r\n ' | base64 --decode > "${RUNNER_TEMP}/release.keystore"
+            {
+              echo "SIGNING_KEYSTORE_FILE=${RUNNER_TEMP}/release.keystore"
+              echo "SIGNING_STORE_PASSWORD=${ANDROID_KEYSTORE_PASSWORD}"
+              echo "SIGNING_KEY_ALIAS=${ANDROID_KEY_ALIAS}"
+              echo "SIGNING_KEY_PASSWORD=${ANDROID_KEY_PASSWORD}"
+              echo "SIGNING_MODE=persistent-secret"
+            } >> "$GITHUB_ENV"
+            echo "Using persistent signing keystore from repository secrets."
+          else
+            echo "SIGNING_MODE=ephemeral-debug-fallback" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_BASE64 secret not set; falling back to debug signing."
+          fi
+
+      - name: Run Android unit tests and build release APK
+        working-directory: lynkco-app
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest assembleRelease --no-daemon
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/release.keystore"
+
+      - name: Package APK, SHA256SUMS and Release Notes
+        env:
+          VERSION_NAME: ${{ needs.detect-version.outputs.version_name }}
+          VERSION_CODE: ${{ needs.detect-version.outputs.version_code }}
+          TAG: ${{ needs.detect-version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          SRC_APK="lynkco-app/app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "${SRC_APK}" ]; then
+            echo "ERROR: Expected APK not found at ${SRC_APK}"
+            ls -la lynkco-app/app/build/outputs/apk/release/ || true
+            exit 1
+          fi
+
+          APK_NAME="lynkco-assistant-${TAG}-release.apk"
+          cp "${SRC_APK}" "dist/${APK_NAME}"
+
+          SHA256=$(sha256sum "dist/${APK_NAME}" | awk '{print toupper($1)}')
+          printf '%s  %s\n' "${SHA256}" "${APK_NAME}" > dist/SHA256SUMS.txt
+
+          export APK_NAME
+          export APK_SHA256="${SHA256}"
+          {
+            echo "APK_NAME=${APK_NAME}"
+            echo "APK_SHA256=${SHA256}"
+          } >> "$GITHUB_ENV"
+
+          python3 .github/scripts/generate_release_notes.py \
+            --version-name "${VERSION_NAME}" \
+            --version-code "${VERSION_CODE}" \
+            --tag "${TAG}" \
+            --apk-name "${APK_NAME}" \
+            --sha256 "${SHA256}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --changelog "CHANGELOG.md" \
+            --output "dist/RELEASE_NOTES.md"
+
+      - name: Create Tag and Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.detect-version.outputs.tag }}
+          FORCE_RELEASE: ${{ needs.detect-version.outputs.force_release }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          TITLE="${TAG} — 领克签到助手 (LynkCo Assistant)"
+          if [ "${FORCE_RELEASE}" = "true" ] && gh release view "${TAG}" >/dev/null 2>&1; then
+            git tag -f "${TAG}" "${GITHUB_SHA}"
+            git push origin "refs/tags/${TAG}" --force
+            gh release edit "${TAG}" --title "${TITLE}" --notes-file dist/RELEASE_NOTES.md
+            gh release upload "${TAG}" "dist/${APK_NAME}" dist/SHA256SUMS.txt --clobber
+          else
+            if ! git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+              git tag -a "${TAG}" "${GITHUB_SHA}" -m "Release ${TAG}"
+              git push origin "refs/tags/${TAG}"
+            fi
+            if gh release view "${TAG}" >/dev/null 2>&1; then
+              gh release edit "${TAG}" --title "${TITLE}" --notes-file dist/RELEASE_NOTES.md
+              gh release upload "${TAG}" "dist/${APK_NAME}" dist/SHA256SUMS.txt --clobber
+            else
+              gh release create "${TAG}" "dist/${APK_NAME}" dist/SHA256SUMS.txt \
+                --title "${TITLE}" \
+                --notes-file dist/RELEASE_NOTES.md
+            fi
+          fi
+
+          {
+            echo "### Release Published"
+            echo "- Release: [${TITLE}](https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG})"
+            echo "- Artifact: \`${APK_NAME}\`"
+            echo "- SHA256: \`${APK_SHA256}\`"
+            echo "- Signing: \`${SIGNING_MODE}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
